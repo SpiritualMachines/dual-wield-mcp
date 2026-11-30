@@ -34,6 +34,10 @@
   native` is required for the model to actually see screenshots (v0.13.0
   passed a `MEDIA:/path` text tag instead), with a token-count check to
   confirm it.
+- README: `/dev/uinput` access setup (a `uaccess` udev rule) is now in the
+  README itself; it previously pointed to a development document that is
+  not part of the published repo. The clone command now names the real
+  repository URL.
 
 ## [1.13.4] - 2026-11-29
 

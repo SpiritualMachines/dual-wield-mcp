@@ -4,11 +4,10 @@ MCP (Model Context Protocol) server exposing Linux desktop control to AI agents 
 
 ## Status
 
-v1.14.0 — Phases 1-12 and 15-18 complete; Phase 13 (session initialization and permission warm-up) mostly complete. Phase 14 (Concurrent Input Detection) is exploratory, no version target. See [ROADMAP.md](ROADMAP.md).
+v1.14.0 — see [CHANGELOG.md](CHANGELOG.md) for what each release changed.
 
 **Tip:** call `focus_window` before `type_text`/`key_press` to target a specific window —
-synthetic mouse clicks alone do not reliably transfer keyboard focus on KWin (see
-ROADMAP.md Phase 2/3 for details).
+synthetic mouse clicks alone do not reliably transfer keyboard focus on KWin.
 
 ## Requirements
 
@@ -17,7 +16,7 @@ ROADMAP.md Phase 2/3 for details).
   were tried first but depend on the `wlr-screencopy` protocol, which KWin does not
   implement)
 - `ydotool` for input control, with `ydotoold` running as a user-level systemd service
-  (requires `/dev/uinput` access — see uinput Permission Setup in ROADMAP.md)
+  (requires `/dev/uinput` access — see uinput access under Installation)
 - `kdotool` (KDE) or `wlrctl` (other wlroots compositors) for window management
 - `wl-clipboard` (`wl-copy`/`wl-paste`) for `clipboard_set`/`clipboard_get`
 - `tesseract` (OCR engine) for `find_text`
@@ -32,7 +31,7 @@ as an isolated tool, so the `dual-wield-mcp` command lands on your `PATH` (at
 `~/.local/bin`) where MCP clients can find it:
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/SpiritualMachines/dual-wield-mcp.git
 uv tool install ./dual-wield-mcp
 ```
 
@@ -49,6 +48,30 @@ System dependencies (Fedora):
 ```bash
 sudo dnf5 install kde-spectacle ydotool kdotool wlrctl wl-clipboard tesseract
 ```
+
+### uinput access
+
+`ydotool` simulates input through `/dev/uinput`, which only root can open by default.
+`mouse_move`, `mouse_click`, `key_press`, `type_text`, and `paste_text` all need it. Check
+first, since some systems already grant it (another package's udev rule may cover
+`uinput`):
+
+```bash
+getfacl /dev/uinput
+```
+
+If your user is not listed (a line like `user:<you>:rw-`), add a udev rule that gives the
+logged-in desktop user access via systemd-logind, with no group membership needed:
+
+```bash
+echo 'KERNEL=="uinput", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-uinput.rules
+sudo udevadm control --reload
+sudo udevadm trigger --name-match=uinput
+```
+
+Log out and back in if `getfacl /dev/uinput` still doesn't list your user. Alternatively,
+add your user to a group that owns `/dev/uinput` via a udev rule, but the `uaccess` rule
+above avoids granting access to non-desktop sessions.
 
 `ydotoold` must run as your user, not root (the packaged system unit runs as root, which
 leaves the daemon socket unusable by your session). Create
