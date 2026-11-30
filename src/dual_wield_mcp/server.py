@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
@@ -16,6 +18,10 @@ from dual_wield_mcp.tools.window import register_window_tools
 
 logger = logging.getLogger(__name__)
 
+# a live compositor socket, e.g. wayland-1 -- excludes the wayland-1.lock
+# file beside it and other apps' sockets like Alacritty-wayland-1-123.sock
+_WAYLAND_SOCKET_RE = re.compile(r"wayland-(\d+)")
+
 
 def _ensure_session_environment() -> None:
     """Fill in standard Wayland/DBus session variables if missing.
@@ -30,7 +36,26 @@ def _ensure_session_environment() -> None:
     """
     runtime_dir = os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime_dir}/bus")
-    os.environ.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    if "WAYLAND_DISPLAY" not in os.environ:
+        os.environ["WAYLAND_DISPLAY"] = _detect_wayland_display(Path(runtime_dir))
+
+
+def _detect_wayland_display(runtime_dir: Path) -> str:
+    # The compositor picks the socket number at login, so it isn't always
+    # wayland-0: KWin was seen live on wayland-1, and a hardcoded wayland-0
+    # made every Qt helper (spectacle, kscreen-doctor) abort at startup under
+    # Hermes Agent, which doesn't pass WAYLAND_DISPLAY through. Use the
+    # socket that actually exists, lowest number first if there are several.
+    candidates = []
+    for path in runtime_dir.glob("wayland-*"):
+        match = _WAYLAND_SOCKET_RE.fullmatch(path.name)
+        if match and path.is_socket():
+            candidates.append((int(match.group(1)), path.name))
+    if candidates:
+        return min(candidates)[1]
+    # nothing found: keep the conventional default so the helper tools'
+    # own "could not connect" errors still name a sensible display
+    return "wayland-0"
 
 
 _INSTRUCTIONS = """\
@@ -53,7 +78,18 @@ can also settle or animate after the geometry was read, independent of scale.
 
 Call focus_window before key_press/type_text on a specific window: synthetic
 (uinput-driven) clicks do not reliably transfer KWin keyboard focus, even when
-the click itself lands correctly.
+the click itself lands correctly. Every screenshot result also names the
+window that currently has keyboard focus (title, class, id, geometry) --
+check it before typing: a window can look frontmost in the image while
+another window stacked at the same position and size has focus, and
+keystrokes go to the focused one.
+
+screenshot accepts max_width to downscale the returned image and cut vision
+token cost (the server may also set a default). When it downscales, the result
+says so and gives a factor: multiply coordinates read off the image by it
+before mouse_move/mouse_click/inspect_region. find_text/click_text/
+read_screen_text always work on the full-resolution saved file, so their
+coordinates need no conversion.
 
 Launch applications with launch_app, not a shell command, and position them
 with move_window/resize_window afterward, not a command-line position/size

@@ -1,5 +1,51 @@
 # Changelog
 
+## [1.14.0] - 2026-11-29
+
+### Added
+
+- `screenshot` results now name the window that has keyboard focus (title,
+  class, id, and logical plus physical geometry; KDE backend only), as a
+  text block between the path and the image. Found live under Hermes Agent:
+  the agent's own terminal sat at exactly the browser's position and size,
+  stacked over it, and the agent typed into the terminal believing the
+  browser was focused. The lookup is best effort and never fails the
+  screenshot.
+- `screenshot` takes an optional `max_width`, with a server-wide default
+  from the new `DUAL_WIELD_SCREENSHOT_MAX_WIDTH` setting, to downscale the
+  returned image and cut vision-token cost on wide displays (a 3440x1440
+  capture was being sent at full size on every call). The result states the
+  factor to multiply image coordinates by; the saved file stays full
+  resolution, so `find_text`/`click_text`/`read_screen_text` coordinates are
+  unchanged.
+
+### Fixed
+
+- A full-desktop capture is retried once when spectacle exits with an error
+  or writes no file, so a single transient failure no longer fails
+  `screenshot`, `click_text`, or `read_screen_text`. Seen live: KWin dropped
+  spectacle's connection mid-capture ("error in client communication"),
+  failing a `click_text` call. Region captures are not retried, since their
+  usual failure is the user cancelling the selection.
+
+### Documentation
+
+- README: Hermes Agent v0.23.5 or later with `agent.image_input_mode:
+  native` is required for the model to actually see screenshots (v0.13.0
+  passed a `MEDIA:/path` text tag instead), with a token-count check to
+  confirm it.
+
+## [1.13.4] - 2026-11-29
+
+### Fixed
+
+- When the MCP client does not pass `WAYLAND_DISPLAY` (e.g. Hermes Agent),
+  the server now detects the compositor's real socket in `XDG_RUNTIME_DIR`
+  instead of assuming `wayland-0`. KWin was found on `wayland-1`, so every
+  Qt helper the tools depend on (`spectacle`, `kscreen-doctor`) aborted at
+  startup with no display, breaking screenshots, OCR, and `mouse_move` under
+  Hermes while still working under Claude Code, which passes the variable.
+
 ## [1.13.3] - 2026-07-29
 
 ### Changed

@@ -4,7 +4,7 @@ MCP (Model Context Protocol) server exposing Linux desktop control to AI agents 
 
 ## Status
 
-v1.13.3 — Phases 1-12 and 15-18 complete; Phase 13 (session initialization and permission warm-up) mostly complete. Phase 14 (Concurrent Input Detection) is exploratory, no version target. See [ROADMAP.md](ROADMAP.md).
+v1.14.0 — Phases 1-12 and 15-18 complete; Phase 13 (session initialization and permission warm-up) mostly complete. Phase 14 (Concurrent Input Detection) is exploratory, no version target. See [ROADMAP.md](ROADMAP.md).
 
 **Tip:** call `focus_window` before `type_text`/`key_press` to target a specific window —
 synthetic mouse clicks alone do not reliably transfer keyboard focus on KWin (see
@@ -57,10 +57,15 @@ leaves the daemon socket unusable by your session). Create
 ```ini
 [Unit]
 Description=ydotool daemon (user session)
+# At boot this can start before logind grants the session its /dev/uinput ACL,
+# failing with "Permission denied"; never stop retrying so it recovers once the
+# ACL lands instead of hitting the default start-rate limit and giving up.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 Restart=on-failure
+RestartSec=2
 ExecStart=/usr/bin/ydotoold
 KillMode=process
 
@@ -117,6 +122,25 @@ hermes mcp add dual-wield --command dual-wield-mcp
 binary to launch (verified against a real Hermes Agent v0.13.0 install — `hermes mcp add`
 requires an explicit `--command` or `--url`, a bare server name alone is not enough).
 
+**Use Hermes Agent v0.23.5 or later, with `agent.image_input_mode: native`** in
+`~/.hermes/config.yaml`. Hermes v0.13.0 turned MCP image results into a `MEDIA:/path`
+text tag instead of an image, so the model never saw screenshots and described pages it
+had made up. v0.23.5 with native mode attaches them as real images (confirmed live on
+v0.23.5; versions between the two were not tested). To check that screenshots reach the
+model, watch prompt tokens after a `screenshot` call: they should rise by several
+thousand per image, not about 500.
+
+On a wide display, set `DUAL_WIELD_SCREENSHOT_MAX_WIDTH` (see Configuration) to cut the
+per-screenshot token cost of agent loops, e.g. in `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  dual-wield:
+    command: dual-wield-mcp
+    env:
+      DUAL_WIELD_SCREENSHOT_MAX_WIDTH: "1720"
+```
+
 ### Recommended agent configuration
 
 For best performance, specify in your agent's configuration (`CLAUDE.md`, `AGENT.md`, or
@@ -150,8 +174,9 @@ curated allowlist of environment variables to the server subprocess by default �
 and `XDG_RUNTIME_DIR` are *not* included, which breaks every tool here (`spectacle`,
 `kdotool`, `ydotool` all need at least one of them). `dual-wield-mcp` fills in the
 standard systemd-user-session defaults for these at startup if they're missing
-(`/run/user/<uid>`, `unix:path=<runtime_dir>/bus`, `wayland-0`), so this works
-out of the box for the common single-session desktop. If you run multiple Wayland
+(`/run/user/<uid>`, `unix:path=<runtime_dir>/bus`, and whichever `wayland-N` socket
+actually exists in the runtime directory, lowest number first, falling back to
+`wayland-0`), so this works out of the box for the common single-session desktop. If you run multiple Wayland
 sessions or a non-standard setup, override them explicitly via the client's `env` config
 for the server (e.g. an `"env": {"WAYLAND_DISPLAY": "wayland-1"}` block).
 
@@ -172,11 +197,12 @@ Environment variables (all optional):
 | `DUAL_WIELD_TESSERACT_PATH`   | `tesseract`                                   |
 | `DUAL_WIELD_WINDOW_BACKEND`   | `auto` (`auto`, `kde`, or `wlroots`)          |
 | `DUAL_WIELD_LOG_LEVEL`        | `INFO`                                        |
+| `DUAL_WIELD_SCREENSHOT_MAX_WIDTH` | unset (no cap): default `max_width` for `screenshot` |
 
 ## Tools
 
 - `initialize()` — call this once, as the first action in a new session, before any task-driven tool use. Pre-warms `mouse_move`'s pointer calibration (the first real click of a fresh session can otherwise land off-target while that calibration is still converging) and returns a snapshot of session-start desktop state — display scale, detected window backend, and (KDE backend only) a fresh window listing — instead of rediscovering it reactively call by call.
-- `screenshot(mode="full"|"region", output_path=None, include_image=True)` — captures the desktop via `spectacle` in background mode, optionally selecting a region first via an on-screen drag selection. Returns the saved file's absolute path as text, followed by the captured image. Pass `include_image=False` to return only the path when the screenshot is just input to `find_text`/`click_text` and won't be viewed directly — skips sending the image for vision processing.
+- `screenshot(mode="full"|"region", output_path=None, include_image=True, max_width=None)` — captures the desktop via `spectacle` in background mode, optionally selecting a region first via an on-screen drag selection. Returns the saved file's absolute path as text, then a note naming the window that has keyboard focus (title, class, id, logical and physical geometry; KDE backend only), then the captured image. Check the focus note before `type_text`/`key_press`: a window can look frontmost while another one stacked at the same spot has focus. Pass `include_image=False` to return only the text when the screenshot is just input to `find_text`/`click_text` and won't be viewed directly — skips sending the image for vision processing. Pass `max_width` (or set `DUAL_WIELD_SCREENSHOT_MAX_WIDTH`) to downscale the returned image; the result then gives the factor to multiply image coordinates by before clicking, and the saved file stays full resolution. A full-desktop capture that fails (spectacle exits with an error or writes no file) is retried once before the tool fails, which covers KWin occasionally dropping spectacle's connection mid-capture.
 - `inspect_region(path, x, y, width, height, output_path=None)` — crops a rectangular region out of an existing screenshot for close-up pixel inspection, without shelling out to `magick`/`identify`. Returns the cropped file's absolute path as text, followed by the cropped image.
 - `mouse_move(x, y, space="physical")` — move the pointer to an absolute screen position. `space="logical"` accepts `get_windows`/`move_window`-style coordinates directly, converting via the display scale instead of requiring the caller to do it by hand.
 - `mouse_click(button="left", x=None, y=None, space="physical", expected_window_class=None, double=False)` — click a mouse button (`left`, `right`, `middle`, `side`, `extra`, `forward`, `back`, `task`). Pass `x`/`y` (and optionally `space`, same meaning as `mouse_move`'s) to move the pointer there first and click in one call — required together, and removes the MCP round trip a separate `mouse_move` + `mouse_click` pair leaves open for the user's own live mouse movement to land in; omit both to click wherever the pointer already is. If `expected_window_class` is given, verifies the focused window's class (after any move, immediately before clicking) and raises `ToolError` on a mismatch instead of clicking a possibly stale target (KDE backend only). Pass `double=True` to double-click (two clicks within this one call, separated by a short server-side delay) — two separate `mouse_click` calls do not reliably register as a double-click, since the round trip between them is slower than the desktop's double-click timing threshold.

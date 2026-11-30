@@ -193,6 +193,15 @@ def _kde_active_window_class(config: ServerConfig) -> str | None:
     return _run([config.kdotool_path, "getwindowclassname", window_id]).strip() or None
 
 
+def _kde_get_active_window_sync(config: ServerConfig) -> WindowInfo | None:
+    # sync variant of _kde_get_active_window below, for screenshot.py's
+    # focused-window note (screenshot is a sync tool)
+    window_id = _run([config.kdotool_path, "getactivewindow"]).strip()
+    if not window_id:
+        return None
+    return _kde_get_window_metadata_sync(config, window_id)
+
+
 async def _kde_get_active_window(config: ServerConfig) -> WindowInfo | None:
     window_id = (await _run_async([config.kdotool_path, "getactivewindow"])).strip()
     if not window_id:
